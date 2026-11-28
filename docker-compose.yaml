@@ -1,0 +1,98 @@
+# Runs the whole app on your laptop with one command:  docker compose up --build
+#
+#   UI        http://localhost:8080   (static pages, served by nginx)
+#   expenses  http://localhost:8001   (Flask service, own database)
+#   budgets   http://localhost:8002   (Flask service, own database, calls expenses)
+#
+# The passwords below are for local development only. You can override them
+# with environment variables. On Azure, real secrets are used instead.
+
+services:
+  # One SQL Server with two separate databases (created by db-init).
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD:-LocalSqlServer2026}
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql # keeps the data when containers restart
+    healthcheck:
+      # "Healthy" = SQL Server answers a simple query.
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # Runs db/init.sql once, then stops: creates the two databases and logins.
+  db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    volumes:
+      - ./db:/init:ro
+    command:
+      - /opt/mssql-tools18/bin/sqlcmd
+      - -C
+      - -S
+      - sqlserver
+      - -U
+      - sa
+      - -P
+      - ${SA_PASSWORD:-LocalSqlServer2026}
+      - -b # stop with an error if any statement fails
+      - -i
+      - /init/init.sql
+      - -v
+      - EXPENSES_PASSWORD=${EXPENSES_DB_PASSWORD:-ExpensesLocal2026}
+      - BUDGETS_PASSWORD=${BUDGETS_DB_PASSWORD:-BudgetsLocal2026}
+    restart: "no"
+
+  expenses:
+    build: ./services/expenses
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: mssql://expenses_user:${EXPENSES_DB_PASSWORD:-ExpensesLocal2026}@sqlserver:1433/expenses
+      CORS_ORIGIN: http://localhost:8080
+    ports:
+      - "8001:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  budgets:
+    build: ./services/budgets
+    # No depends_on expenses, on purpose: budgets must start and work
+    # even if expenses is down (it then shows "spending unavailable").
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: mssql://budgets_user:${BUDGETS_DB_PASSWORD:-BudgetsLocal2026}@sqlserver:1433/budgets
+      EXPENSES_URL: http://expenses:8000 # inside Docker, services find each other by name
+      CORS_ORIGIN: http://localhost:8080
+    ports:
+      - "8002:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # The UI is just files, so a plain nginx web server is enough.
+  ui:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./ui:/usr/share/nginx/html:ro
+    ports:
+      - "8080:80"
+
+volumes:
+  sqlserver-data:
