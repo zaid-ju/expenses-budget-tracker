@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Expenses</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <h1>Expenses</h1>
+
+    <nav>
+        <a href="index.html">Home</a>
+        <a href="budgets.html">Budgets</a>
+    </nav>
+
+    <h2>Add Expense</h2>
+
+    <div id="message" class="message"></div>
+
+    <form id="expense-form">
+        <label for="description">Description:</label>
+        <input type="text" id="description" maxlength="200" required>
+
+        <label for="amount">Amount:</label>
+        <input type="number" id="amount" step="0.01" min="0.01" required>
+
+        <label for="category">Category:</label>
+        <input type="text" id="category" maxlength="50" required>
+
+        <label for="date">Date:</label>
+        <input type="date" id="date" required>
+
+        <button type="submit">Add Expense</button>
+    </form>
+
+    <h2>Your Expenses</h2>
+
+    <table id="expenses-table">
+        <tr><th>Description</th><th>Amount</th><th>Category</th><th>Date</th></tr>
+    </table>
+
+    <script src="config.js"></script>
+    <script src="api.js"></script>
+    <script>
+        const expensesUrl = window.APP_CONFIG.expensesUrl + "/expenses";
+
+        // Ask the expenses service for all expenses and show them in the table.
+        async function loadExpenses() {
+            const table = document.getElementById("expenses-table");
+            try {
+                const expenses = await callService(expensesUrl);
+                // Remove old rows, but keep the header row (row 0).
+                while (table.rows.length > 1) {
+                    table.deleteRow(1);
+                }
+                for (const expense of expenses) {
+                    addRow(table, [
+                        expense.description,
+                        formatEuros(expense.amount),
+                        expense.category,
+                        expense.date,
+                    ]);
+                }
+            } catch (error) {
+                showMessage("Could not load expenses: " + error.message, true);
+            }
+        }
+
+        // When the form is sent: POST the expense as JSON, then reload the table.
+        async function addExpense(event) {
+            event.preventDefault(); // stop the browser from reloading the page
+            const expense = {
+                description: document.getElementById("description").value,
+                amount: Number(document.getElementById("amount").value),
+                category: document.getElementById("category").value,
+                date: document.getElementById("date").value,
+            };
+            try {
+                await postJson(expensesUrl, expense);
+                showMessage("Expense added.", false);
+                document.getElementById("expense-form").reset();
+                await loadExpenses();
+            } catch (error) {
+                // For example "amount must be greater than zero" from the service.
+                showMessage("Could not add expense: " + error.message, true);
+            }
+        }
+
+        document.getElementById("expense-form").addEventListener("submit", addExpense);
+        loadExpenses();
+    </script>
+</body>
+</html>

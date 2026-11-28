@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Budgets</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <h1>Budgets</h1>
+
+    <nav>
+        <a href="index.html">Home</a>
+        <a href="expenses.html">Expenses</a>
+    </nav>
+
+    <h2>Add Budget</h2>
+
+    <div id="message" class="message"></div>
+
+    <form id="budget-form">
+        <label for="category">Category:</label>
+        <input type="text" id="category" maxlength="50" required>
+
+        <label for="amount">Budget Amount:</label>
+        <input type="number" id="amount" step="0.01" min="0.01" required>
+
+        <label for="month">Month:</label>
+        <input type="month" id="month" required>
+
+        <button type="submit">Add Budget</button>
+    </form>
+
+    <h2>Your Budgets</h2>
+
+    <!-- Shown only when the budgets service says spending is unavailable. -->
+    <div id="spending-warning" class="message error" hidden>
+        Spending is unavailable right now (the expenses service is not answering).
+        Your budgets are still shown below.
+    </div>
+
+    <table id="budgets-table">
+        <tr><th>Category</th><th>Month</th><th>Budget</th><th>Spent</th><th>Remaining</th></tr>
+    </table>
+
+    <script src="config.js"></script>
+    <script src="api.js"></script>
+    <script>
+        const budgetsUrl = window.APP_CONFIG.budgetsUrl + "/budgets";
+
+        // Ask the budgets service for all budgets (with spending) and show them.
+        async function loadBudgets() {
+            const table = document.getElementById("budgets-table");
+            try {
+                const result = await callService(budgetsUrl);
+                document.getElementById("spending-warning").hidden = result.spending_available;
+
+                // Remove old rows, but keep the header row (row 0).
+                while (table.rows.length > 1) {
+                    table.deleteRow(1);
+                }
+                for (const budget of result.budgets) {
+                    let spent = "unavailable";
+                    let remaining = "unavailable";
+                    if (result.spending_available) {
+                        spent = formatEuros(budget.spent);
+                        remaining = formatEuros(budget.remaining);
+                    }
+                    const row = addRow(table, [
+                        budget.category,
+                        budget.month,
+                        formatEuros(budget.amount),
+                        spent,
+                        remaining,
+                    ]);
+                    if (result.spending_available && budget.remaining < 0) {
+                        row.cells[4].className = "over-budget";
+                    }
+                }
+            } catch (error) {
+                showMessage("Could not load budgets: " + error.message, true);
+            }
+        }
+
+        // When the form is sent: POST the budget as JSON, then reload the table.
+        async function addBudget(event) {
+            event.preventDefault(); // stop the browser from reloading the page
+            const budget = {
+                category: document.getElementById("category").value,
+                amount: Number(document.getElementById("amount").value),
+                month: document.getElementById("month").value,
+            };
+            try {
+                await postJson(budgetsUrl, budget);
+                showMessage("Budget saved.", false);
+                document.getElementById("budget-form").reset();
+                await loadBudgets();
+            } catch (error) {
+                showMessage("Could not save budget: " + error.message, true);
+            }
+        }
+
+        document.getElementById("budget-form").addEventListener("submit", addBudget);
+        loadBudgets();
+    </script>
+</body>
+</html>
