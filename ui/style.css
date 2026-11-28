@@ -1,0 +1,59 @@
+body {
+  font-family: Arial, sans-serif;
+  max-width: 800px;
+  margin: 40px auto;
+  padding: 0 16px;
+}
+
+nav a {
+  margin-right: 12px;
+}
+
+form {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 8px;
+  max-width: 420px;
+}
+
+form button {
+  grid-column: 2;
+  justify-self: start;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin-top: 8px;
+}
+
+th,
+td {
+  border-bottom: 1px solid #ddd;
+  padding: 6px;
+  text-align: left;
+}
+
+.message {
+  padding: 8px;
+  margin: 12px 0;
+}
+
+.message:empty {
+  display: none;
+}
+
+.error {
+  background: #fde8e8;
+  color: #9b1c1c;
+}
+
+.success {
+  background: #e6f4ea;
+  color: #1e6b34;
+}
+
+.over-budget {
+  color: #9b1c1c;
+  font-weight: bold;
+}
