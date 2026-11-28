@@ -1,0 +1,54 @@
+# CI: on every push and pull request, check both services.
+# 1. test: lint with ruff, run pytest, fail if coverage is under 70%
+# 2. build: build both Docker images (only if the tests passed)
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      # Run this job twice, once per service, with that service's settings.
+      matrix:
+        include:
+          - service: expenses
+            coverage: --cov=app --cov=db --cov=expenses --cov=migrate
+          - service: budgets
+            coverage: --cov=app --cov=budgets --cov=db --cov=expenses_client --cov=migrate
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12" # same version as the Dockerfile
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Test with coverage (must be at least 70%)
+        run: pytest ${{ matrix.coverage }} --cov-report=term-missing --cov-fail-under=70
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check docker-compose.yaml is valid
+        run: docker compose config --quiet
+
+      - name: Build expenses image
+        run: docker build --build-arg GIT_SHA=${{ github.sha }} -t expenses:${{ github.sha }} services/expenses
+
+      - name: Build budgets image
+        run: docker build --build-arg GIT_SHA=${{ github.sha }} -t budgets:${{ github.sha }} services/budgets
