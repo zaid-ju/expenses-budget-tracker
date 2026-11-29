@@ -1,0 +1,109 @@
+openapi: 3.0.3
+info:
+  title: Budgets service
+  version: 1.0.0
+  description: >-
+    Stores monthly budgets per category. Owns the budgets database. To show spending
+    it calls GET /expenses/summary on the expenses service (2-second timeout); if that
+    fails, budgets are still returned with spending_available set to false.
+servers:
+  - url: http://localhost:8002
+    description: Local (docker compose)
+  - url: https://zjumean-ieu2024-budgets.calmtree-641ad24d.switzerlandnorth.azurecontainerapps.io
+    description: Azure
+paths:
+  /health:
+    get:
+      summary: Check the service can read and write its own database (not the expenses service)
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: Database unavailable (for example, still resuming)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+  /budgets:
+    get:
+      summary: List all budgets with how much was spent and how much is left
+      responses:
+        "200":
+          description: >-
+            All budgets. If the expenses service is down or too slow, spent and
+            remaining are null and spending_available is false.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [budgets, spending_available]
+                properties:
+                  budgets:
+                    type: array
+                    items: { $ref: "#/components/schemas/BudgetWithSpending" }
+                  spending_available: { type: boolean }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
+    post:
+      summary: Set the budget for a category and month (updates it if it already exists)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewBudget" }
+      responses:
+        "201":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Budget" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
+components:
+  schemas:
+    NewBudget:
+      type: object
+      required: [category, amount, month]
+      properties:
+        category: { type: string, minLength: 1, maxLength: 50, example: Food }
+        amount: { type: number, exclusiveMinimum: true, minimum: 0, multipleOf: 0.01, example: 400 }
+        month: { type: string, pattern: "^[0-9]{4}-[0-9]{2}$", example: "2026-10" }
+    Budget:
+      allOf:
+        - type: object
+          required: [id]
+          properties:
+            id: { type: integer, example: 1 }
+        - $ref: "#/components/schemas/NewBudget"
+    BudgetWithSpending:
+      allOf:
+        - $ref: "#/components/schemas/Budget"
+        - type: object
+          required: [spent, remaining]
+          properties:
+            spent: { type: number, nullable: true, example: 30.5 }
+            remaining: { type: number, nullable: true, example: 369.5 }
+    Health:
+      type: object
+      required: [status, db, version]
+      properties:
+        status: { type: string, enum: [ok, error] }
+        db: { type: string, enum: [ok, unavailable] }
+        version: { type: string, description: Commit SHA of the running image, example: dev }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, example: amount must be greater than zero }
+  responses:
+    BadInput:
+      description: Invalid input, with a message saying what is wrong
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    DatabaseUnavailable:
+      description: The database is unavailable or starting up
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

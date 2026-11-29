@@ -1,0 +1,120 @@
+openapi: 3.0.3
+info:
+  title: Expenses service
+  version: 1.0.0
+  description: Records expenses and returns monthly totals per category. Owns the expenses database.
+servers:
+  - url: http://localhost:8001
+    description: Local (docker compose)
+  - url: https://zjumean-ieu2024-expenses.calmtree-641ad24d.switzerlandnorth.azurecontainerapps.io
+    description: Azure
+paths:
+  /health:
+    get:
+      summary: Check the service can read and write its database
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: Database unavailable (for example, still resuming)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+  /expenses:
+    get:
+      summary: List all expenses, newest first
+      responses:
+        "200":
+          description: All expenses
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Expense" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
+    post:
+      summary: Add an expense
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewExpense" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Expense" }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
+  /expenses/summary:
+    get:
+      summary: Total spent per category in one month (called by the budgets service)
+      parameters:
+        - name: month
+          in: query
+          required: true
+          schema: { type: string, pattern: "^[0-9]{4}-[0-9]{2}$", example: "2026-10" }
+      responses:
+        "200":
+          description: Totals per category
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [month, totals]
+                properties:
+                  month: { type: string, example: "2026-10" }
+                  totals:
+                    type: array
+                    items:
+                      type: object
+                      required: [category, total]
+                      properties:
+                        category: { type: string, example: Food }
+                        total: { type: number, example: 30.5 }
+        "400": { $ref: "#/components/responses/BadInput" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
+components:
+  schemas:
+    NewExpense:
+      type: object
+      required: [description, amount, category, date]
+      properties:
+        description: { type: string, minLength: 1, maxLength: 200, example: Lunch }
+        amount: { type: number, exclusiveMinimum: true, minimum: 0, multipleOf: 0.01, example: 12.5 }
+        category: { type: string, minLength: 1, maxLength: 50, example: Food }
+        date: { type: string, format: date, example: "2026-10-04" }
+    Expense:
+      allOf:
+        - type: object
+          required: [id]
+          properties:
+            id: { type: integer, example: 7 }
+        - $ref: "#/components/schemas/NewExpense"
+    Health:
+      type: object
+      required: [status, db, version]
+      properties:
+        status: { type: string, enum: [ok, error] }
+        db: { type: string, enum: [ok, unavailable] }
+        version: { type: string, description: Commit SHA of the running image, example: dev }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, example: amount must be greater than zero }
+  responses:
+    BadInput:
+      description: Invalid input, with a message saying what is wrong
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    DatabaseUnavailable:
+      description: The database is unavailable or starting up
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

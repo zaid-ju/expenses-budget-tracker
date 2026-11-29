@@ -1,0 +1,79 @@
+# Machine-readable description of the system (validated against system.schema.json).
+student: zjumean.ieu2024
+prefix: zjumean-ieu2024
+public_url: https://zjumeanieu2024ui.z1.web.core.windows.net
+
+ui:
+  path: ui/
+  storage_account: zjumeanieu2024ui
+  calls: [expenses, budgets]
+
+azure:
+  resource_group: rg-zjumean-ieu2024
+  container_apps_environment: zjumean-ieu2024-env
+  # Not "<prefix>-sql": Switzerland North and Italy North were not accepting new
+  # SQL servers, so the server is in Austria East and its name says so.
+  sql_server: zjumean-ieu2024-sql-austriaeast
+  registry: ghcr.io/zaid-ju
+
+services:
+  expenses:
+    description: Records expenses and returns monthly totals per category.
+    path: services/expenses/
+    openapi: openapi/expenses.yaml
+    port_default: 8000
+    health: /health
+    migrations: services/expenses/migrations/
+    env:
+      PORT:
+        description: Port the web server listens on.
+        default: 8000
+      DATABASE_URL:
+        description: "SQL Server connection, mssql://user:password@host:1433/database."
+        secret: true
+      CORS_ORIGIN:
+        description: The only browser origin allowed to call the service (the UI's address).
+        default: http://localhost:8080
+      GIT_SHA:
+        description: Commit the image was built from, reported by /health. Set at build time.
+        default: dev
+    azure:
+      container_app: zjumean-ieu2024-expenses
+      sql_database: zjumean-ieu2024-expenses-db
+
+  budgets:
+    description: Stores monthly budgets and shows spending from the expenses service.
+    path: services/budgets/
+    openapi: openapi/budgets.yaml
+    port_default: 8000
+    health: /health
+    migrations: services/budgets/migrations/
+    env:
+      PORT:
+        description: Port the web server listens on.
+        default: 8000
+      DATABASE_URL:
+        description: "SQL Server connection, mssql://user:password@host:1433/database."
+        secret: true
+      CORS_ORIGIN:
+        description: The only browser origin allowed to call the service (the UI's address).
+        default: http://localhost:8080
+      GIT_SHA:
+        description: Commit the image was built from, reported by /health. Set at build time.
+        default: dev
+      EXPENSES_URL:
+        description: Base URL of the expenses service.
+        default: http://localhost:8000
+    calls:
+      - service: expenses
+        url_env: EXPENSES_URL
+        endpoints: ["GET /expenses/summary"]
+        timeout_s: 2
+        on_failure: >-
+          GET /budgets still returns 200 with every budget, but spent and remaining
+          are null and spending_available is false; the UI shows "Spending is
+          unavailable right now" next to the budgets. Expenses is asked once per
+          month, and after the first failure it is not asked again for that request.
+    azure:
+      container_app: zjumean-ieu2024-budgets
+      sql_database: zjumean-ieu2024-budgets-db
