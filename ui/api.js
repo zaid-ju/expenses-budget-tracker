@@ -2,13 +2,24 @@
 
 // Calls a service and returns the JSON answer.
 // If anything goes wrong, it throws an Error with a message we can show.
+
+const STARTING_UP_MESSAGE =
+  "The service is starting up after being idle. This can take up to a minute. " +
+  "Please try again shortly.";
+
 async function callService(url, options) {
   let response;
   try {
     response = await fetch(url, options);
   } catch (error) {
-    // The service is down, or the browser blocked the call.
-    throw new Error("The service could not be reached. Is it running?");
+    // On Azure, a service that was idle has to start up first (cold start),
+    // and during that time the browser often can't get any answer at all.
+    throw new Error(STARTING_UP_MESSAGE);
+  }
+
+  if (response.status === 503) {
+    // 503 = "Service Unavailable": starting up, or its database is waking up.
+    throw new Error(STARTING_UP_MESSAGE);
   }
 
   let data = null;

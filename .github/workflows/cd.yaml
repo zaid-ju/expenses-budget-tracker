@@ -1,0 +1,99 @@
+# CD: on every push to main, run CI (which pushes the images), then deploy to Azure:
+# 1. sign in to Azure as the managed identity (OIDC, no password stored)
+# 2. point each Container App at the new image, tagged with this commit's SHA
+# 3. write ui/config.js with the services' Azure addresses
+# 4. upload ui/ to the storage account's static website ($web)
+# 5. call /health on each service until it answers 200 (fail the run if it never does)
+
+name: CD
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write # CI pushes the images to GHCR
+  id-token: write # lets azure/login sign in with OIDC
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yaml
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-latest
+    env:
+      RG: ${{ vars.RESOURCE_GROUP }}
+      PREFIX: ${{ vars.PREFIX }}
+      UI_STORAGE: ${{ vars.UI_STORAGE }}
+      SQL_HOST: ${{ vars.PREFIX }}-sql-austriaeast.database.windows.net
+      IMAGE_BASE: ghcr.io/${{ github.repository_owner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sign in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Install the Container Apps extension
+        run: az extension add --name containerapp --upgrade --yes
+
+      - name: Deploy the expenses service
+        run: |
+          az containerapp secret set --name $PREFIX-expenses --resource-group $RG \
+            --secrets "database-url=mssql://expenses_user:${{ secrets.EXPENSES_DB_PASSWORD }}@$SQL_HOST:1433/$PREFIX-expenses-db" -o none
+          az containerapp update --name $PREFIX-expenses --resource-group $RG \
+            --image $IMAGE_BASE/expenses:${{ github.sha }} -o none
+
+      - name: Deploy the budgets service
+        run: |
+          az containerapp secret set --name $PREFIX-budgets --resource-group $RG \
+            --secrets "database-url=mssql://budgets_user:${{ secrets.BUDGETS_DB_PASSWORD }}@$SQL_HOST:1433/$PREFIX-budgets-db" -o none
+          az containerapp update --name $PREFIX-budgets --resource-group $RG \
+            --image $IMAGE_BASE/budgets:${{ github.sha }} -o none
+
+      - name: Write ui/config.js with the Azure addresses
+        run: |
+          EXPENSES_HOST=$(az containerapp show --name $PREFIX-expenses --resource-group $RG --query properties.configuration.ingress.fqdn -o tsv)
+          BUDGETS_HOST=$(az containerapp show --name $PREFIX-budgets --resource-group $RG --query properties.configuration.ingress.fqdn -o tsv)
+          echo "EXPENSES_HOST=$EXPENSES_HOST" >> $GITHUB_ENV
+          echo "BUDGETS_HOST=$BUDGETS_HOST" >> $GITHUB_ENV
+          cat > ui/config.js <<EOF
+          // Written by the CD pipeline: where the services are on Azure.
+          window.APP_CONFIG = {
+            expensesUrl: "https://$EXPENSES_HOST",
+            budgetsUrl: "https://$BUDGETS_HOST",
+          };
+          EOF
+          cat ui/config.js
+
+      - name: Upload the UI to the static website
+        run: |
+          az storage blob upload-batch --account-name $UI_STORAGE --auth-mode key \
+            --destination '$web' --source ui --overwrite -o none
+
+      - name: Wait for /health on both services
+        run: |
+          # The containers may be starting and the databases resuming (cold start),
+          # so try for up to 5 minutes before failing.
+          for host in $EXPENSES_HOST $BUDGETS_HOST; do
+            ok=no
+            for attempt in $(seq 1 20); do
+              if curl --silent --fail --max-time 30 https://$host/health; then
+                echo
+                echo "$host is healthy"
+                ok=yes
+                break
+              fi
+              echo "$host not ready yet (attempt $attempt/20), waiting 15 seconds"
+              sleep 15
+            done
+            if [ "$ok" != "yes" ]; then
+              echo "$host never returned 200 on /health"
+              exit 1
+            fi
+          done

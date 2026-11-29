@@ -1,12 +1,15 @@
-# CI: on every push and pull request, check both services.
-# 1. test: lint with ruff, run pytest, fail if coverage is under 70%
-# 2. build: build both Docker images (only if the tests passed)
+# CI: lint, test (70% coverage gate) and build both services.
+# Runs on pushes to branches other than main and on pull requests.
+# On main it is called by cd.yaml instead, and then it also pushes the images
+# to GitHub's registry (GHCR), tagged with the commit SHA.
 
 name: CI
 
 on:
   push:
+    branches-ignore: [main] # main is handled by cd.yaml, so CI doesn't run twice
   pull_request:
+  workflow_call: # lets cd.yaml run this workflow first
 
 jobs:
   test:
@@ -41,14 +44,31 @@ jobs:
   build:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # needed to push images to GHCR
+    strategy:
+      matrix:
+        service: [expenses, budgets]
     steps:
       - uses: actions/checkout@v4
 
       - name: Check docker-compose.yaml is valid
         run: docker compose config --quiet
 
-      - name: Build expenses image
-        run: docker build --build-arg GIT_SHA=${{ github.sha }} -t expenses:${{ github.sha }} services/expenses
+      - name: Log in to GHCR (only on main)
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build budgets image
-        run: docker build --build-arg GIT_SHA=${{ github.sha }} -t budgets:${{ github.sha }} services/budgets
+      - name: Build the image (and push it on main)
+        uses: docker/build-push-action@v6
+        with:
+          context: services/${{ matrix.service }}
+          build-args: GIT_SHA=${{ github.sha }}
+          tags: ghcr.io/${{ github.repository_owner }}/${{ matrix.service }}:${{ github.sha }}
+          push: ${{ github.ref == 'refs/heads/main' }}
+          provenance: false # without this, Azure can't pull the image (see the guide)
